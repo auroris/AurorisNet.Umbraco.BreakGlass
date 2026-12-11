@@ -12,6 +12,9 @@ public sealed class BreakGlassSettings
     /// <summary>The full key of <see cref="DebugSignIn"/>.</summary>
     public const string DebugSignInKey = SectionName + ":" + nameof(DebugSignIn);
 
+    /// <summary>The full key of <see cref="AllowRemoteDebugSignIn"/>.</summary>
+    public const string AllowRemoteDebugSignInKey = SectionName + ":" + nameof(AllowRemoteDebugSignIn);
+
     /// <summary>The full key of <see cref="AdminPassword"/>.</summary>
     public const string AdminPasswordKey = SectionName + ":" + nameof(AdminPassword);
 
@@ -29,6 +32,14 @@ public sealed class BreakGlassSettings
     /// without knowing its password or providing a two-factor code. Outside debug mode it has no effect.
     /// </summary>
     public bool DebugSignIn { get; set; } = false;
+
+    /// <summary>
+    /// Allows <see cref="DebugSignIn"/> to accept requests that do not originate directly from a loopback address
+    /// (<c>127.0.0.1</c> or <c>::1</c>) or that carry <c>X-Forwarded-For</c> or <c>Forwarded</c> proxy headers.
+    /// Defaults to false so a reverse-proxied or network-reachable debug site stays closed to remote callers unless
+    /// explicitly opened. Still requires <c>Umbraco:CMS:Hosting:Debug</c> and <see cref="DebugSignIn"/> to be true.
+    /// </summary>
+    public bool AllowRemoteDebugSignIn { get; set; } = false;
 
     /// <summary>
     /// The built-in administrator's password. A valid value is applied at startup and on every configuration reload,

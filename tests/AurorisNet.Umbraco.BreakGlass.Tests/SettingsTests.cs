@@ -1,4 +1,6 @@
+using System.Net;
 using BreakGlass.Compatibility;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Configuration.Models;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -15,6 +17,7 @@ public sealed class SettingsTests
     {
         var settings = Bind([]);
         Assert.False(settings.DebugSignIn);
+        Assert.False(settings.AllowRemoteDebugSignIn);
         Assert.False(Gate(hostingDebug: true, settings).IsActive);
         Assert.Null(settings.AdminPassword);
         Assert.Null(settings.GetAdminUserName());
@@ -68,6 +71,53 @@ public sealed class SettingsTests
         Assert.Equal(accepted ? 0 : 1, inner.Calls);
     }
 
+    /// <summary>Remote or reverse-proxied requests cannot use debug sign-in unless AllowRemoteDebugSignIn is explicitly true.</summary>
+    [Theory]
+    [InlineData("127.0.0.1", null, null, false, true)]
+    [InlineData("::1", null, null, false, true)]
+    [InlineData("::ffff:127.0.0.1", null, null, false, true)]
+    [InlineData("203.0.113.10", null, null, false, false)]
+    [InlineData("::ffff:203.0.113.10", null, null, false, false)]
+    [InlineData(null, null, null, false, false)]
+    [InlineData("127.0.0.1", "X-Forwarded-For", "203.0.113.10", false, false)]
+    [InlineData("127.0.0.1", "X-Forwarded-For", "127.0.0.1", false, false)]
+    [InlineData("127.0.0.1", "Forwarded", "for=203.0.113.10", false, false)]
+    [InlineData("203.0.113.10", null, null, true, true)]
+    [InlineData("127.0.0.1", "X-Forwarded-For", "203.0.113.10", true, true)]
+    [InlineData("127.0.0.1", "Forwarded", "for=203.0.113.10", true, true)]
+    public void Debug_sign_in_is_loopback_only_without_proxy_headers_unless_AllowRemoteDebugSignIn_is_true(
+        string? remoteIp, string? headerName, string? headerValue, bool allowRemote, bool expected)
+    {
+        var context = new DefaultHttpContext();
+        if (remoteIp is not null) context.Connection.RemoteIpAddress = IPAddress.Parse(remoteIp);
+        if (headerName is not null) context.Request.Headers[headerName] = headerValue;
+
+        var settings = new BreakGlassSettings { DebugSignIn = true, AllowRemoteDebugSignIn = allowRemote };
+        Assert.Equal(expected, Gate(hostingDebug: true, settings, context).IsActive);
+        // Outside Hosting:Debug, even AllowRemoteDebugSignIn never opens debug sign-in.
+        Assert.False(Gate(hostingDebug: false, settings, context).IsActive);
+    }
+
+    /// <summary>Without an HTTP request context, debug sign-in stays closed unless remote debug sign-in is explicitly allowed.</summary>
+    [Fact]
+    public void Missing_http_context_refuses_debug_sign_in_unless_AllowRemoteDebugSignIn_is_true()
+    {
+        var accessor = new HttpContextAccessor { HttpContext = null };
+        var localOnly = new DebugSignIn(
+            new FixedMonitor<HostingSettings>(new HostingSettings { Debug = true }),
+            new FixedMonitor<BreakGlassSettings>(new BreakGlassSettings { DebugSignIn = true }),
+            NullLogger<DebugSignIn>.Instance,
+            accessor);
+        Assert.False(localOnly.IsActive);
+
+        var remoteAllowed = new DebugSignIn(
+            new FixedMonitor<HostingSettings>(new HostingSettings { Debug = true }),
+            new FixedMonitor<BreakGlassSettings>(new BreakGlassSettings { DebugSignIn = true, AllowRemoteDebugSignIn = true }),
+            NullLogger<DebugSignIn>.Instance,
+            accessor);
+        Assert.True(remoteAllowed.IsActive);
+    }
+
     /// <summary>Settings that cannot be read close debug sign-in rather than leave it in an unknown state.</summary>
     [Fact]
     public void Invalid_settings_leave_debug_sign_in_off()
@@ -112,9 +162,18 @@ public sealed class SettingsTests
             .AddInMemoryCollection(values.ToDictionary(pair => BreakGlassSettings.SectionName + ":" + pair.Key, pair => pair.Value))
             .Build().GetSection(BreakGlassSettings.SectionName).Get<BreakGlassSettings>() ?? new BreakGlassSettings();
 
-    private static DebugSignIn Gate(bool hostingDebug, BreakGlassSettings settings)
+    private static DebugSignIn Gate(bool hostingDebug, BreakGlassSettings settings, HttpContext? httpContext = null)
         => new(new FixedMonitor<HostingSettings>(new HostingSettings { Debug = hostingDebug }),
-            new FixedMonitor<BreakGlassSettings>(settings), NullLogger<DebugSignIn>.Instance);
+            new FixedMonitor<BreakGlassSettings>(settings),
+            NullLogger<DebugSignIn>.Instance,
+            new HttpContextAccessor { HttpContext = httpContext ?? LoopbackContext() });
+
+    private static DefaultHttpContext LoopbackContext()
+    {
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Loopback;
+        return context;
+    }
 
     private sealed class FixedMonitor<T>(T value) : IOptionsMonitor<T>
     {

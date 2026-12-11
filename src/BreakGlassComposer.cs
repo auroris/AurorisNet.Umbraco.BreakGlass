@@ -20,6 +20,7 @@ public sealed class BreakGlassComposer : IComposer
             .BindConfiguration(BreakGlassSettings.SectionName)
             .ValidateOnStart();
         builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<BreakGlassSettings>, BreakGlassSettingsValidator>());
+        builder.Services.AddHttpContextAccessor();
         builder.Services.TryAddSingleton<DebugSignIn>();
         builder.Services.TryAddSingleton<ConfiguredAdminPassword>();
         builder.Services.AddHostedService(services => services.GetRequiredService<ConfiguredAdminPassword>());

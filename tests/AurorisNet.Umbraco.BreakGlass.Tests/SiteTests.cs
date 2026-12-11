@@ -139,6 +139,20 @@ public sealed class SiteTests
                 "debug mode to be switched on");
             Assert.Equal(HttpStatusCode.OK, await site.LoginAsync(TestSite.Email, AnyPassword));
 
+            // Reverse-proxied requests carrying X-Forwarded-For or Forwarded headers are refused by default,
+            // even though the underlying TCP socket to Kestrel is 127.0.0.1, unless AllowRemoteDebugSignIn is true.
+            var forwardedFor = new Dictionary<string, string> { ["X-Forwarded-For"] = "203.0.113.10" };
+            var forwardedHeader = new Dictionary<string, string> { ["Forwarded"] = "for=203.0.113.10;proto=https" };
+            Assert.Equal(HttpStatusCode.Unauthorized, await site.LoginAsync(TestSite.Email, AnyPassword, forwardedFor));
+            Assert.Equal(HttpStatusCode.Unauthorized, await site.LoginAsync(TestSite.Email, AnyPassword, forwardedHeader));
+            Assert.Equal(HttpStatusCode.OK, await site.LoginAsync(TestSite.Email, TestSite.InstalledPassword, forwardedFor));
+
+            await TestSite.WriteSettingsAsync(root, Settings(debug: true, debugSignIn: true, allowRemoteDebugSignIn: true));
+            await TestSite.WaitUntilAsync(() => Task.FromResult(site.Services.GetRequiredService<IOptionsMonitor<BreakGlassSettings>>().CurrentValue.AllowRemoteDebugSignIn),
+                "AllowRemoteDebugSignIn to be explicitly enabled");
+            Assert.Equal(HttpStatusCode.OK, await site.LoginAsync(TestSite.Email, AnyPassword, forwardedFor));
+            Assert.Equal(HttpStatusCode.OK, await site.LoginAsync(TestSite.Email, AnyPassword, forwardedHeader));
+
             // Removing the setting restores normal authentication even while debug mode stays on.
             await TestSite.WriteSettingsAsync(root, Settings(debug: true, debugSignIn: null));
             await TestSite.WaitUntilAsync(() => Task.FromResult(!site.Services.GetRequiredService<IOptionsMonitor<BreakGlassSettings>>().CurrentValue.DebugSignIn),
@@ -148,9 +162,12 @@ public sealed class SiteTests
         finally { TestSite.DeleteRoot(root); }
     }
 
-    private static object Settings(bool debug, bool? debugSignIn) => debugSignIn is { } enabled
-        ? new { Umbraco = new { CMS = new { Hosting = new { Debug = debug } } }, BreakGlass = new { DebugSignIn = enabled } }
-        : new { Umbraco = new { CMS = new { Hosting = new { Debug = debug } } } };
+    private static object Settings(bool debug, bool? debugSignIn, bool? allowRemoteDebugSignIn = null) => (debugSignIn, allowRemoteDebugSignIn) switch
+    {
+        ({ } enabled, { } allowRemote) => new { Umbraco = new { CMS = new { Hosting = new { Debug = debug } } }, BreakGlass = new { DebugSignIn = enabled, AllowRemoteDebugSignIn = allowRemote } },
+        ({ } enabled, null) => new { Umbraco = new { CMS = new { Hosting = new { Debug = debug } } }, BreakGlass = new { DebugSignIn = enabled } },
+        _ => new { Umbraco = new { CMS = new { Hosting = new { Debug = debug } } } },
+    };
 
     /// <summary>Only the real password signs in, with the status a site without the package would return.</summary>
     private static async Task AssertNormalSignInAsync(TestSite site, HttpStatusCode realPassword)

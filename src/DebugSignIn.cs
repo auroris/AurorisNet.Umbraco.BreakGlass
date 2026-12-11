@@ -1,14 +1,17 @@
+using System.Net;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Configuration.Models;
 
 namespace BreakGlass;
 
-/// <summary>Decides, for each sign-in, whether debug sign-in applies, from the current settings.</summary>
+/// <summary>Decides, for each sign-in, whether debug sign-in applies, from the current settings and connection.</summary>
 internal sealed class DebugSignIn(
     IOptionsMonitor<HostingSettings> hosting,
     IOptionsMonitor<BreakGlassSettings> settings,
-    ILogger<DebugSignIn> logger)
+    ILogger<DebugSignIn> logger,
+    IHttpContextAccessor? httpContextAccessor = null)
 {
     public bool IsActive
     {
@@ -16,7 +19,22 @@ internal sealed class DebugSignIn(
         {
             try
             {
-                return settings.CurrentValue.IsDebugSignInActive(hosting.CurrentValue.Debug);
+                var current = settings.CurrentValue;
+                if (!current.IsDebugSignInActive(hosting.CurrentValue.Debug))
+                    return false;
+
+                if (current.AllowRemoteDebugSignIn)
+                    return true;
+
+                var context = httpContextAccessor?.HttpContext;
+                if (IsDirectLoopbackRequest(context))
+                    return true;
+
+                logger.LogWarning(
+                    "Debug sign-in refused for non-loopback or forwarded request (RemoteIp: {RemoteIp}). Set {Setting} to true only if remote debug sign-in is intentionally allowed.",
+                    context?.Connection.RemoteIpAddress,
+                    BreakGlassSettings.AllowRemoteDebugSignInKey);
+                return false;
             }
             // Settings saved with an error leave debug sign-in off, never on, until they are corrected.
             catch (Exception exception) when (exception is OptionsValidationException or InvalidOperationException)
@@ -25,5 +43,27 @@ internal sealed class DebugSignIn(
                 return false;
             }
         }
+    }
+
+    internal static bool IsDirectLoopbackRequest(HttpContext? context)
+    {
+        if (context is null)
+            return false;
+
+        if (context.Request.Headers.ContainsKey("X-Forwarded-For")
+            || context.Request.Headers.ContainsKey("Forwarded")
+            || context.Request.Headers.ContainsKey("X-Original-For"))
+        {
+            return false;
+        }
+
+        var remoteIp = context.Connection.RemoteIpAddress;
+        if (remoteIp is null)
+            return false;
+
+        if (remoteIp.IsIPv4MappedToIPv6)
+            remoteIp = remoteIp.MapToIPv4();
+
+        return IPAddress.IsLoopback(remoteIp);
     }
 }

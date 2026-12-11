@@ -120,13 +120,22 @@ internal sealed class TestSite(WebApplication app, PasswordLog log) : IAsyncDisp
         => File.WriteAllTextAsync(Path.Combine(root, "appsettings.json"), JsonSerializer.Serialize(settings));
 
     /// <summary>Signs in through the backoffice's own login endpoint, as the login form does.</summary>
-    public async Task<HttpStatusCode> LoginAsync(string username, string password)
+    public async Task<HttpStatusCode> LoginAsync(string username, string password, IReadOnlyDictionary<string, string>? headers = null)
     {
         using var client = new HttpClient(new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false })
         {
             BaseAddress = Address, Timeout = TimeSpan.FromSeconds(30),
         };
-        using var response = await client.PostAsJsonAsync(LoginPath, new { username, password });
+        using var request = new HttpRequestMessage(HttpMethod.Post, LoginPath)
+        {
+            Content = JsonContent.Create(new { username, password }),
+        };
+        if (headers is not null)
+        {
+            foreach (var header in headers)
+                request.Headers.TryAddWithoutValidation(header.Key, header.Value);
+        }
+        using var response = await client.SendAsync(request);
         var signedIn = response.Headers.TryGetValues("Set-Cookie", out var cookies)
             && cookies.Any(cookie => cookie.StartsWith("UMB_UCONTEXT=", StringComparison.Ordinal));
         // A success that sets no session cookie would not be a sign-in.
