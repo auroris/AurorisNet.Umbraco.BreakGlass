@@ -52,7 +52,14 @@ internal sealed class DebugSignIn(
 
         if (context.Request.Headers.ContainsKey("X-Forwarded-For")
             || context.Request.Headers.ContainsKey("Forwarded")
-            || context.Request.Headers.ContainsKey("X-Original-For"))
+            || context.Request.Headers.ContainsKey("X-Original-For")
+            || context.Request.Headers.ContainsKey("X-Real-IP")
+            || context.Request.Headers.ContainsKey("CF-Connecting-IP")
+            || context.Request.Headers.ContainsKey("True-Client-IP")
+            || context.Request.Headers.ContainsKey("X-Forwarded-Host")
+            || context.Request.Headers.ContainsKey("X-Forwarded-Proto")
+            || context.Request.Headers.ContainsKey("X-Original-Host")
+            || context.Request.Headers.ContainsKey("X-Original-Proto"))
         {
             return false;
         }

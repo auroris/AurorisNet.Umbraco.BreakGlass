@@ -35,7 +35,7 @@ public sealed class BreakGlassSettings
 
     /// <summary>
     /// Allows <see cref="DebugSignIn"/> to accept requests that do not originate directly from a loopback address
-    /// (<c>127.0.0.1</c> or <c>::1</c>) or that carry <c>X-Forwarded-For</c> or <c>Forwarded</c> proxy headers.
+    /// (<c>127.0.0.1</c> or <c>::1</c>) or that carry proxy headers such as <c>X-Forwarded-For</c>, <c>X-Real-IP</c> or <c>Forwarded</c>.
     /// Defaults to false so a reverse-proxied or network-reachable debug site stays closed to remote callers unless
     /// explicitly opened. Still requires <c>Umbraco:CMS:Hosting:Debug</c> and <see cref="DebugSignIn"/> to be true.
     /// </summary>

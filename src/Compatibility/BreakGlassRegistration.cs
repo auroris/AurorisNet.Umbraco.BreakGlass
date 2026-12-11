@@ -32,6 +32,13 @@ internal sealed class BreakGlassRegistration : ICollectionBuilder
 
     private static void Replace<TService>(IServiceCollection services) where TService : class
     {
+        // A site decorator may wrap the concrete manager registered above. Keep its external-login checks.
+        var original = services.LastOrDefault(item => !item.IsKeyedService && item.ServiceType == typeof(TService));
+        var assembly = original?.ImplementationType?.Assembly ?? original?.ImplementationFactory?.Method.Module.Assembly
+            ?? original?.ImplementationInstance?.GetType().Assembly;
+        if (typeof(TService).IsInterface && assembly is not null
+            && assembly.GetName().Name?.StartsWith("Umbraco.", StringComparison.Ordinal) != true)
+            return;
         RemoveAll(services, typeof(TService));
         services.AddScoped(typeof(TService), provider => provider.GetRequiredService<DebugBackOfficeSignInManager>());
     }
