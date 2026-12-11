@@ -37,11 +37,9 @@ public sealed class ConfiguredAdminPassword(
 
     internal async Task ApplyAtStartupAsync(CancellationToken cancellationToken)
     {
-        if (runtime.Level != RuntimeLevel.Run) return;
-        // Run in Umbraco's ordered startup notifications, after the base migrations.
-        // Parallel identity writes can invalidate SQLite transactions used during startup.
-        await ApplyUpdateAsync(cancellationToken);
-        _startupApplied.TrySetResult();
+        // ApplyUpdateAsync checks the current level, including on reload after installation.
+        try { await ApplyUpdateAsync(cancellationToken); }
+        finally { _startupApplied.TrySetResult(); }
     }
 
     /// <inheritdoc />

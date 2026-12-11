@@ -74,6 +74,17 @@ internal abstract class UmbracoApi(IServiceProvider services) : IUmbracoApi
 
         // Reapplying the same valid password can also recover a locked account, without
         // rotating its hash or stamp when an unrelated configuration change is saved.
+        if (!administrator.IsApproved)
+        {
+            administrator.IsApproved = true;
+            var enabled = await users.UpdateAsync(administrator);
+            if (!enabled.Succeeded)
+            {
+                logger.LogError("Could not enable the administrator: {Errors}.",
+                    string.Join("; ", enabled.Errors.Select(error => error.Description)));
+                return;
+            }
+        }
         if (administrator.IsLockedOut)
         {
             var unlocked = await users.SetLockoutEndDateAsync(administrator, DateTimeOffset.UtcNow.AddMinutes(-1));
@@ -121,6 +132,15 @@ internal abstract class UmbracoApi(IServiceProvider services) : IUmbracoApi
         if (!(await users.UpdateAsync(user)).Succeeded)
         {
             logger.LogWarning("Could not record the debug sign-in of backoffice user {UserId}.", user.Id);
+            return false;
+        }
+        var account = await services.GetRequiredService<IUserService>().GetAsync(user.Key);
+        if (account is null) return false;
+        var audit = await services.GetRequiredService<IAuditService>().AddAsync(
+            Umbraco.Cms.Core.Models.AuditType.Custom, user.Key, account.Id, "User", "BreakGlass debug sign-in.");
+        if (!audit.Success)
+        {
+            logger.LogWarning("Could not audit the debug sign-in of backoffice user {UserId}.", user.Id);
             return false;
         }
         return true;

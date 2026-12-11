@@ -49,7 +49,7 @@ internal sealed class DebugBackOfficeSignInManager(
         // The base SignInAsync would also update the account's security stamp. Debug sign-in leaves the account's
         // credentials as they are, while keeping the cookie handler's native login session.
         await Context.SignInAsync(AuthenticationType, principal, new AuthenticationProperties { IsPersistent = isPersistent });
-        api.NotifyLoginSuccess(Context.User, user.Id);
+        api.NotifyLoginSuccess(principal, user.Id);
         Logger.LogWarning("Debug sign-in for backoffice user {UserId}: Umbraco:CMS:Hosting:Debug and {Setting} are both on.",
             user.Id, BreakGlassSettings.DebugSignInKey);
         return SignInResult.Success;
