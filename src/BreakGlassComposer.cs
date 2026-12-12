@@ -11,8 +11,7 @@ namespace BreakGlass;
 public sealed class BreakGlassComposer : IComposer
 {
     /// <summary>
-    /// Registers the settings and the administrator configurator now, and replaces the sign-in services once every
-    /// composer has registered its own.
+    /// Registers the settings, administrator configurator and sign-in manager before final password and sign-in decorators.
     /// </summary>
     public void Compose(IUmbracoBuilder builder)
     {

@@ -21,6 +21,7 @@ internal static class UmbracoCompatibility
         builder.Services.AddScoped<IUmbracoApi>(services => (IUmbracoApi)ActivatorUtilities.CreateInstance(services,
             ImplementationType(services.GetRequiredService<IUmbracoVersion>().Version.Major)));
         builder.AddNotificationAsyncHandler<UmbracoApplicationStartedNotification, ConfiguredAdminPasswordStartup>();
+        BreakGlassRegistration.RegisterManagers(builder.Services);
         builder.WithCollectionBuilder<BreakGlassRegistration>();
     }
 }

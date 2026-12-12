@@ -6,8 +6,7 @@ using Umbraco.Cms.Core.Security;
 namespace BreakGlass.Compatibility;
 
 /// <summary>
-/// Puts debug sign-in in front of Umbraco's sign-in when Umbraco finalizes its service registrations, after every
-/// composer and the site's own code have registered theirs.
+/// Registers manager aliases during composition, then wraps the final password checker after all composers.
 /// </summary>
 internal sealed class BreakGlassRegistration : ICollectionBuilder
 {
@@ -21,8 +20,11 @@ internal sealed class BreakGlassRegistration : ICollectionBuilder
             provider => new DebugPasswordChecker(provider.GetRequiredService<DebugSignIn>(),
                 inner is null ? null : (IBackOfficeUserPasswordChecker)Create(provider, inner)),
             inner?.Lifetime ?? ServiceLifetime.Scoped));
+    }
 
-        // Umbraco resolves the backoffice sign-in manager through four services; all of them must reach this one.
+    // Collection builders such as SSO decorate these aliases after all composers have run.
+    internal static void RegisterManagers(IServiceCollection services)
+    {
         services.AddScoped<DebugBackOfficeSignInManager>();
         Replace<SignInManager<BackOfficeIdentityUser>>(services);
         Replace<Umbraco.Cms.Api.Management.Security.BackOfficeSignInManager>(services);
@@ -32,13 +34,6 @@ internal sealed class BreakGlassRegistration : ICollectionBuilder
 
     private static void Replace<TService>(IServiceCollection services) where TService : class
     {
-        // A site decorator may wrap the concrete manager registered above. Keep its external-login checks.
-        var original = services.LastOrDefault(item => !item.IsKeyedService && item.ServiceType == typeof(TService));
-        var assembly = original?.ImplementationType?.Assembly ?? original?.ImplementationFactory?.Method.Module.Assembly
-            ?? original?.ImplementationInstance?.GetType().Assembly;
-        if (typeof(TService).IsInterface && assembly is not null
-            && assembly.GetName().Name?.StartsWith("Umbraco.", StringComparison.Ordinal) != true)
-            return;
         RemoveAll(services, typeof(TService));
         services.AddScoped(typeof(TService), provider => provider.GetRequiredService<DebugBackOfficeSignInManager>());
     }
