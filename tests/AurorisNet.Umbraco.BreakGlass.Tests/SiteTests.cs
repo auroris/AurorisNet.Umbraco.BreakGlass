@@ -263,6 +263,21 @@ public sealed class SiteTests
         finally { TestSite.DeleteRoot(root); }
     }
 
+    /// <summary>A site whose settings could not recover the administrator does not start, so the mistake shows at once.</summary>
+    [Fact]
+    public async Task The_site_refuses_to_start_with_an_email_that_cannot_recover_the_administrator()
+    {
+        var root = TestSite.CreateRoot();
+        try
+        {
+            await TestSite.WriteSettingsAsync(root, new { BreakGlass = new { AdminEmail = "not an address" } });
+            var refused = await Assert.ThrowsAsync<OptionsValidationException>(
+                () => TestSite.StartAsync(root, TestContext.Current.CancellationToken));
+            Assert.Contains(BreakGlassSettings.AdminEmailKey, refused.Message, StringComparison.Ordinal);
+        }
+        finally { TestSite.DeleteRoot(root); }
+    }
+
     private static object Settings(bool debug, bool? debugSignIn, bool? allowRemoteDebugSignIn = null) => (debugSignIn, allowRemoteDebugSignIn) switch
     {
         ({ } enabled, { } allowRemote) => new { Umbraco = new { CMS = new { Hosting = new { Debug = debug } } }, BreakGlass = new { DebugSignIn = enabled, AllowRemoteDebugSignIn = allowRemote } },
