@@ -137,6 +137,43 @@ public sealed class SettingsTests
         Assert.False(Gate(hostingDebug: false, settings, context).IsActive);
     }
 
+    /// <summary>
+    /// One sign-in asks the gate twice, through the sign-in manager and then the password checker. A refusal is logged
+    /// once for the request, and every answer stays a refusal.
+    /// </summary>
+    [Fact]
+    public async Task A_refused_request_is_logged_once_however_often_it_is_asked()
+    {
+        var log = new PasswordLog();
+        var accessor = new HttpContextAccessor { HttpContext = ForwardedContext() };
+        var gate = new DebugSignIn(
+            new FixedMonitor<HostingSettings>(new HostingSettings { Debug = true }),
+            new FixedMonitor<BreakGlassSettings>(new BreakGlassSettings { DebugSignIn = true }),
+            new Logger<DebugSignIn>(log),
+            accessor);
+        int Refusals() => log.Count(LogLevel.Warning, "Debug sign-in refused", "203.0.113.10", BreakGlassSettings.AllowRemoteDebugSignInKey);
+
+        Assert.False(gate.IsActive);
+        Assert.False(gate.IsActive);
+        Assert.Equal(BackOfficeUserPasswordCheckerResult.FallbackToDefaultChecker,
+            await new DebugPasswordChecker(gate, inner: null).CheckPasswordAsync(EnabledUser(), "Not the stored password"));
+        Assert.Equal(1, Refusals());
+
+        // The next request is another attempt, and is logged again.
+        accessor.HttpContext = ForwardedContext();
+        Assert.False(gate.IsActive);
+        Assert.False(gate.IsActive);
+        Assert.Equal(2, Refusals());
+
+        static DefaultHttpContext ForwardedContext()
+        {
+            var context = new DefaultHttpContext();
+            context.Connection.RemoteIpAddress = IPAddress.Parse("203.0.113.10");
+            context.Request.Headers["X-Forwarded-For"] = "198.51.100.7";
+            return context;
+        }
+    }
+
     /// <summary>Without an HTTP request context, debug sign-in stays closed unless remote debug sign-in is explicitly allowed.</summary>
     [Fact]
     public void Missing_http_context_refuses_debug_sign_in_unless_AllowRemoteDebugSignIn_is_true()

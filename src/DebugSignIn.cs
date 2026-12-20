@@ -13,6 +13,9 @@ internal sealed class DebugSignIn(
     ILogger<DebugSignIn> logger,
     IHttpContextAccessor? httpContextAccessor = null)
 {
+    // Marks a request whose refusal is already in the log.
+    private static readonly object RefusalLogged = new();
+
     public bool IsActive
     {
         get
@@ -30,10 +33,13 @@ internal sealed class DebugSignIn(
                 if (IsDirectLoopbackRequest(context))
                     return true;
 
-                logger.LogWarning(
-                    "Debug sign-in refused for non-loopback or forwarded request (RemoteIp: {RemoteIp}). Set {Setting} to true only if remote debug sign-in is intentionally allowed.",
-                    context?.Connection.RemoteIpAddress,
-                    BreakGlassSettings.AllowRemoteDebugSignInKey);
+                // One sign-in asks more than once, through the sign-in manager and then the password checker, so
+                // the refusal is logged once for each request.
+                if (context is null || context.Items.TryAdd(RefusalLogged, true))
+                    logger.LogWarning(
+                        "Debug sign-in refused for non-loopback or forwarded request (RemoteIp: {RemoteIp}). Set {Setting} to true only if remote debug sign-in is intentionally allowed.",
+                        context?.Connection.RemoteIpAddress,
+                        BreakGlassSettings.AllowRemoteDebugSignInKey);
                 return false;
             }
             // Settings saved with an error leave debug sign-in off, never on, until they are corrected.

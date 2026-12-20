@@ -241,8 +241,9 @@ public sealed class SiteTests
             Assert.Equal(HttpStatusCode.Unauthorized, await site.LoginAsync(TestSite.Email, AnyPassword, forwardedFor));
             Assert.Equal(HttpStatusCode.Unauthorized, await site.LoginAsync(TestSite.Email, AnyPassword, forwardedHeader));
             Assert.Equal(HttpStatusCode.OK, await site.LoginAsync(TestSite.Email, TestSite.InstalledPassword, forwardedFor));
-            // Each refusal is logged with the setting that would allow it, so the operator can see why the door stayed shut.
-            Assert.True(site.Log.Count(LogLevel.Warning, "Debug sign-in refused", BreakGlassSettings.AllowRemoteDebugSignInKey) > refusals);
+            // Each refused request is logged once, with the setting that would allow it, so the operator can see why
+            // the door stayed shut. The sign-in with the real password was refused debug sign-in as well.
+            Assert.Equal(refusals + 3, site.Log.Count(LogLevel.Warning, "Debug sign-in refused", BreakGlassSettings.AllowRemoteDebugSignInKey));
 
             await TestSite.WriteSettingsAsync(root, Settings(debug: true, debugSignIn: true, allowRemoteDebugSignIn: true));
             await TestSite.WaitUntilAsync(() => Task.FromResult(site.Services.GetRequiredService<IOptionsMonitor<BreakGlassSettings>>().CurrentValue.AllowRemoteDebugSignIn),
