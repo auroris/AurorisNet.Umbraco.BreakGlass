@@ -89,6 +89,8 @@ public sealed class SettingsTests
     [InlineData("127.0.0.1", "X-Forwarded-For", "203.0.113.10", false, false)]
     [InlineData("127.0.0.1", "X-Forwarded-For", "127.0.0.1", false, false)]
     [InlineData("127.0.0.1", "Forwarded", "for=203.0.113.10", false, false)]
+    // ASP.NET's forwarded-headers middleware consumes X-Forwarded-For and leaves this one behind.
+    [InlineData("127.0.0.1", "X-Original-For", "203.0.113.10:51724", false, false)]
     [InlineData("203.0.113.10", null, null, true, true)]
     [InlineData("127.0.0.1", "X-Forwarded-For", "203.0.113.10", true, true)]
     [InlineData("127.0.0.1", "Forwarded", "for=203.0.113.10", true, true)]
@@ -172,6 +174,37 @@ public sealed class SettingsTests
         Assert.False(gate.IsActive);
     }
 
+    /// <summary>
+    /// A password checker the site registered, such as a directory check, is still the one asked after the package has
+    /// put debug sign-in in front of it.
+    /// </summary>
+    [Fact]
+    public async Task The_sites_own_password_checker_stays_behind_debug_sign_in()
+    {
+        var replaced = new FixedChecker(BackOfficeUserPasswordCheckerResult.ValidCredentials);
+        var last = new FixedChecker(BackOfficeUserPasswordCheckerResult.InvalidCredentials);
+        var keyed = new FixedChecker(BackOfficeUserPasswordCheckerResult.ValidCredentials);
+        var services = new ServiceCollection();
+        services.AddScoped<IBackOfficeUserPasswordChecker>(_ => replaced);
+        services.AddSingleton<IBackOfficeUserPasswordChecker>(last);
+        services.AddKeyedSingleton<IBackOfficeUserPasswordChecker>("directory", keyed);
+        services.AddSingleton(Gate(hostingDebug: false, new BreakGlassSettings()));
+
+        new BreakGlassRegistration().RegisterWith(services);
+
+        // One checker remains, with the lifetime of the one it wraps. A keyed checker is not the one Umbraco asks, so
+        // it stays as it was.
+        var wrapper = Assert.Single(services, descriptor => descriptor.ServiceType == typeof(IBackOfficeUserPasswordChecker) && !descriptor.IsKeyedService);
+        Assert.Equal(ServiceLifetime.Singleton, wrapper.Lifetime);
+        using var provider = services.BuildServiceProvider();
+        var checker = Assert.IsType<DebugPasswordChecker>(provider.GetRequiredService<IBackOfficeUserPasswordChecker>());
+        Assert.Same(keyed, provider.GetRequiredKeyedService<IBackOfficeUserPasswordChecker>("directory"));
+
+        var user = BackOfficeIdentityUser.CreateNew(new GlobalSettings(), "admin", "admin@example.test", "en", "Administrator");
+        Assert.Equal(BackOfficeUserPasswordCheckerResult.InvalidCredentials, await checker.CheckPasswordAsync(user, "Not the stored password"));
+        Assert.Equal((0, 1, 0), (replaced.Calls, last.Calls, keyed.Calls));
+    }
+
     private static BreakGlassSettings Bind(Dictionary<string, string?> values)
         => new ConfigurationBuilder()
             .AddInMemoryCollection(values.ToDictionary(pair => BreakGlassSettings.SectionName + ":" + pair.Key, pair => pair.Value))
@@ -188,13 +221,6 @@ public sealed class SettingsTests
         var context = new DefaultHttpContext();
         context.Connection.RemoteIpAddress = IPAddress.Loopback;
         return context;
-    }
-
-    private sealed class FixedMonitor<T>(T value) : IOptionsMonitor<T>
-    {
-        public T CurrentValue => value;
-        public T Get(string? name) => value;
-        public IDisposable? OnChange(Action<T, string?> listener) => null;
     }
 
     private sealed class ThrowingMonitor<T>(Exception exception) : IOptionsMonitor<T>
@@ -214,4 +240,12 @@ public sealed class SettingsTests
             return Task.FromResult(result);
         }
     }
+}
+
+/// <summary>An options monitor that always gives the same value.</summary>
+internal sealed class FixedMonitor<T>(T value) : IOptionsMonitor<T>
+{
+    public T CurrentValue => value;
+    public T Get(string? name) => value;
+    public IDisposable? OnChange(Action<T, string?> listener) => null;
 }
