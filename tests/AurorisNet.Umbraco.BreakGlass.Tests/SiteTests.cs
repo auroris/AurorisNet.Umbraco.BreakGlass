@@ -162,6 +162,7 @@ public sealed class SiteTests
                 "debug sign-in to be explicitly enabled");
 
             // Once enabled, any nonempty password works for an existing account, past lockout and two-factor.
+            Assert.Equal(0, await site.DebugSignInAuditsByUserAsync(administrator));
             await site.EnrollTwoFactorAsync();
             await site.LockAsync();
             Assert.True((await site.LockoutAsync()).Locked);
@@ -175,13 +176,16 @@ public sealed class SiteTests
             Assert.Equal(TestTwoFactorProvider.Name, await site.TwoFactorProvidersAsync());
             Assert.NotEqual(HttpStatusCode.OK, await site.LoginAsync(TestSite.Email, ""));
             Assert.NotEqual(HttpStatusCode.OK, await site.LoginAsync("nobody@example.test", AnyPassword));
-            // The sign-in is reported with a warning in the log.
+            // The sign-in is reported with a warning in the log, and written to the administrator's audit log. The two
+            // refused sign-ins are not.
             Assert.Equal(1, site.Log.Count(LogLevel.Warning, "Debug sign-in for backoffice user", BreakGlassSettings.DebugSignInKey));
+            Assert.Equal(1, await site.DebugSignInAuditsByUserAsync(administrator));
 
             // Any other enabled account opens the same way, and the sign-in is written to its audit log.
             Assert.Equal(0, await site.DebugSignInAuditsAsync(editor));
             Assert.Equal(HttpStatusCode.OK, await site.LoginAsync(Editor, AnyPassword));
             Assert.Equal(1, await site.DebugSignInAuditsAsync(editor));
+            Assert.Equal(1, await site.DebugSignInAuditsByUserAsync(editor));
 
             // A disabled account stays closed whatever the password, the administrator's included, and opens again
             // once it is enabled. A refused sign-in is not audited as a debug sign-in.
@@ -195,6 +199,7 @@ public sealed class SiteTests
                 Assert.Equal(HttpStatusCode.OK, await site.LoginAsync(username, AnyPassword));
             }
             Assert.Equal(2, await site.DebugSignInAuditsAsync(editor));
+            Assert.Equal(2, await site.DebugSignInAuditsByUserAsync(administrator));
 
             // The switch turns it off, and the real password works as usual.
             await TestSite.WriteSettingsAsync(root, Settings(debug: true, debugSignIn: false));

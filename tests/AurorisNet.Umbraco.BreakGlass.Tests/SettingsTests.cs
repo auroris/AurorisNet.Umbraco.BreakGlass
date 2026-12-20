@@ -223,14 +223,18 @@ public sealed class SettingsTests
 
     /// <summary>
     /// A switch that is not a boolean fails when the settings are bound, which ValidateOnStart does at startup. Saved on
-    /// a running site, the same failure closes debug sign-in instead of failing every sign-in.
+    /// a running site, the same failure closes debug sign-in instead of failing every sign-in, also when the other
+    /// switch is on and it is the remote switch that cannot be read.
     /// </summary>
-    [Fact]
-    public void A_setting_that_is_not_a_boolean_fails_to_bind_and_leaves_debug_sign_in_off()
+    [Theory]
+    [InlineData(BreakGlassSettings.DebugSignInKey, null)]
+    [InlineData(BreakGlassSettings.AllowRemoteDebugSignInKey, BreakGlassSettings.DebugSignInKey)]
+    public void A_setting_that_is_not_a_boolean_fails_to_bind_and_leaves_debug_sign_in_off(string invalid, string? enabled)
     {
+        var values = new Dictionary<string, string?> { [invalid] = "maybe" };
+        if (enabled is not null) values[enabled] = "true";
         var services = new ServiceCollection();
-        services.AddSingleton<IConfiguration>(new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { [BreakGlassSettings.DebugSignInKey] = "maybe" }).Build());
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection(values).Build());
         services.AddOptions<BreakGlassSettings>().BindConfiguration(BreakGlassSettings.SectionName);
         using var provider = services.BuildServiceProvider();
         Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IOptions<BreakGlassSettings>>().Value);

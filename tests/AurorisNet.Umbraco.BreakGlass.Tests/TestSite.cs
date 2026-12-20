@@ -193,17 +193,33 @@ internal sealed class TestSite(WebApplication app, PasswordLog log) : IAsyncDisp
     }
 
     /// <summary>
-    /// How many debug sign-ins the audit log holds for a backoffice user. Umbraco's query by entity returned nothing
-    /// for the built-in administrator, so the tests count another user's.
+    /// How many debug sign-ins the audit log holds for a backoffice user, asked for by the account they are filed
+    /// under. Umbraco's query by entity returns nothing for the built-in administrator, whose id is -1, so the tests
+    /// ask this way for another user and by <see cref="DebugSignInAuditsByUserAsync"/> for the administrator.
     /// </summary>
     public async Task<int> DebugSignInAuditsAsync(Guid key)
     {
         using var scope = Services.CreateScope();
         var user = (await scope.ServiceProvider.GetRequiredService<IUserService>().GetAsync(key))!;
         var entries = await scope.ServiceProvider.GetRequiredService<IAuditService>().GetItemsByEntityAsync(user.Id, 0, 100);
-        return entries.Items.Count(entry => entry.AuditType == Umbraco.Cms.Core.Models.AuditType.Custom
-            && entry.EntityType == "User" && entry.Comment == "BreakGlass debug sign-in.");
+        return entries.Items.Count(entry => IsDebugSignIn(entry, user.Id));
     }
+
+    /// <summary>
+    /// How many debug sign-ins the audit log holds for a backoffice user, asked for by the user who acted. A debug
+    /// sign-in is filed as the account's own act on itself, so this query returns the administrator's entries too.
+    /// </summary>
+    public async Task<int> DebugSignInAuditsByUserAsync(Guid key)
+    {
+        using var scope = Services.CreateScope();
+        var user = (await scope.ServiceProvider.GetRequiredService<IUserService>().GetAsync(key))!;
+        var entries = await scope.ServiceProvider.GetRequiredService<IAuditService>().GetPagedItemsByUserAsync(key, 0, 100);
+        return entries.Items.Count(entry => entry.UserId == user.Id && IsDebugSignIn(entry, user.Id));
+    }
+
+    private static bool IsDebugSignIn(Umbraco.Cms.Core.Models.IAuditItem entry, int account)
+        => entry.AuditType == Umbraco.Cms.Core.Models.AuditType.Custom && entry.Id == account
+            && entry.EntityType == "User" && entry.Comment == "BreakGlass debug sign-in.";
 
     /// <summary>Whether the administrator's stored hash matches, without the password checker debug sign-in changes.</summary>
     public async Task<bool> HasPasswordAsync(string password)
