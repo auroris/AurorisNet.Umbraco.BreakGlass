@@ -59,6 +59,41 @@ public sealed class ConfiguredAdminPasswordTests
         Assert.Empty(configurator.Log.Entries);
     }
 
+    /// <summary>
+    /// A password of only spaces is not a password. It is ignored, alone or beside a username, and a warning says so
+    /// once for as long as it stays, however often the settings are applied, and again when it comes back.
+    /// </summary>
+    [Fact]
+    public async Task A_password_of_only_spaces_is_ignored_with_one_warning()
+    {
+        using var configurator = new Configurator(RuntimeLevel.Run, new() { ["AdminPassword"] = "   " });
+        int Warnings() => configurator.Log.Count(LogLevel.Warning, BreakGlassSettings.AdminPasswordKey, "only white space");
+
+        await configurator.Service.ApplyAtStartupAsync(TestContext.Current.CancellationToken);
+        await configurator.Service.ApplyAtStartupAsync(TestContext.Current.CancellationToken);
+        Assert.Empty(configurator.Api.Applied);
+        Assert.Equal(1, Warnings());
+
+        // Beside a username the username is applied, and the password is passed on as nothing to change.
+        configurator.Configuration[BreakGlassSettings.AdminUserNameKey] = Administrator;
+        await configurator.Service.ApplyAtStartupAsync(TestContext.Current.CancellationToken);
+        var named = Assert.Single(configurator.Api.Applied);
+        Assert.Equal(Administrator, named.UserName);
+        Assert.Null(named.Password);
+        Assert.Equal(1, Warnings());
+
+        // A real password is applied without a word, and the warning comes again when the spaces do.
+        configurator.Configuration[BreakGlassSettings.AdminPasswordKey] = Password;
+        await configurator.Service.ApplyAtStartupAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(Password, configurator.Api.Applied.Last().Password);
+        Assert.Equal(1, Warnings());
+        configurator.Configuration[BreakGlassSettings.AdminPasswordKey] = " \t ";
+        await configurator.Service.ApplyAtStartupAsync(TestContext.Current.CancellationToken);
+        Assert.Null(configurator.Api.Applied.Last().Password);
+        Assert.Equal(2, Warnings());
+        Assert.Empty(configurator.Log.Errors);
+    }
+
     /// <summary>One setting is enough to act on, and the settings left out are passed on as nothing to change.</summary>
     [Fact]
     public async Task A_setting_is_applied_without_the_others()

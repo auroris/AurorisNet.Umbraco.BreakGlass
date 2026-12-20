@@ -33,6 +33,9 @@ public sealed class ConfiguredAdminPassword(
         FullMode = BoundedChannelFullMode.DropOldest,
     });
 
+    // Read and written under the apply lock.
+    private bool _blankPasswordReported;
+
     private void QueueUpdate() => _changes.Writer.TryWrite(true);
 
     internal async Task ApplyAtStartupAsync(CancellationToken cancellationToken)
@@ -78,7 +81,15 @@ public sealed class ConfiguredAdminPassword(
         var password = settings.AdminPassword;
         var username = settings.GetAdminUserName();
         var email = settings.GetAdminEmail();
-        if (string.IsNullOrWhiteSpace(password) && username is null && email is null) return;
+        // A password of only white space is not a password. It is ignored like an empty one, and said so once for
+        // as long as it stays, because a file save can be applied more than once.
+        var blank = password is { Length: > 0 } && string.IsNullOrWhiteSpace(password);
+        if (blank && !_blankPasswordReported)
+            logger.LogWarning("{PasswordSetting} holds only white space, so it is ignored and the administrator's password is left as it is. Enter a password, or leave the setting empty.",
+                BreakGlassSettings.AdminPasswordKey);
+        _blankPasswordReported = blank;
+        if (blank) password = null;
+        if (string.IsNullOrEmpty(password) && username is null && email is null) return;
 
         await using var scope = scopeFactory.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<IUmbracoApi>().ApplyAdministratorAsync(username, email, password);
