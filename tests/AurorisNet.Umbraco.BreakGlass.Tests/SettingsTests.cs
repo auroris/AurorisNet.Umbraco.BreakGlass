@@ -152,9 +152,12 @@ public sealed class SettingsTests
         Assert.Equal(valid, result.Succeeded);
     }
 
-    /// <summary>A switch that is not a boolean fails when the settings are bound, which ValidateOnStart does at startup.</summary>
+    /// <summary>
+    /// A switch that is not a boolean fails when the settings are bound, which ValidateOnStart does at startup. Saved on
+    /// a running site, the same failure closes debug sign-in instead of failing every sign-in.
+    /// </summary>
     [Fact]
-    public void A_setting_that_is_not_a_boolean_fails_at_startup()
+    public void A_setting_that_is_not_a_boolean_fails_to_bind_and_leaves_debug_sign_in_off()
     {
         var services = new ServiceCollection();
         services.AddSingleton<IConfiguration>(new ConfigurationBuilder()
@@ -162,6 +165,11 @@ public sealed class SettingsTests
         services.AddOptions<BreakGlassSettings>().BindConfiguration(BreakGlassSettings.SectionName);
         using var provider = services.BuildServiceProvider();
         Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IOptions<BreakGlassSettings>>().Value);
+
+        var gate = new DebugSignIn(new FixedMonitor<HostingSettings>(new HostingSettings { Debug = true }),
+            provider.GetRequiredService<IOptionsMonitor<BreakGlassSettings>>(), NullLogger<DebugSignIn>.Instance,
+            new HttpContextAccessor { HttpContext = LoopbackContext() });
+        Assert.False(gate.IsActive);
     }
 
     private static BreakGlassSettings Bind(Dictionary<string, string?> values)

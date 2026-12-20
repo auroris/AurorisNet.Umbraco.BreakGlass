@@ -16,7 +16,9 @@ public sealed class SiteTests
 {
     private const string FirstPassword = "First-configured-password91!";
     private const string ChangedPassword = "  Changed-configured-password92!  ";
+    private const string RejectedPassword = "2short!";
     private const string RenamedAdministrator = "recovered@example.test";
+    private const string MovedEmail = "moved@example.test";
     private const string AnyPassword = "Not the administrator's password";
 
     /// <summary>The password applies at startup and on every save, recovering a locked account with two-factor enrolment.</summary>
@@ -49,16 +51,24 @@ public sealed class SiteTests
             // The password is used exactly as written, spaces included.
             Assert.False(await site.HasPasswordAsync(ChangedPassword.Trim()));
             Assert.Equal(HttpStatusCode.OK, await site.LoginAsync(TestSite.Email, ChangedPassword));
-            var changed = (await site.AdministratorAsync()).SecurityStamp;
 
-            // A rejected password is logged and leaves the account alone, and so does an empty one.
+            // Without a password nothing is recovered. An email address saved with an empty password is applied alone.
+            await TestSite.WriteSettingsAsync(root, new { BreakGlass = new { AdminPassword = "", AdminEmail = MovedEmail } });
+            await TestSite.WaitUntilAsync(async () => (await site.AdministratorAsync()).Email == MovedEmail, "the email address to be applied");
+            Assert.Equal(TestSite.Email, (await site.AdministratorAsync()).UserName);
+            // From here no save holds a valid password, so a two-factor enrolment has to stay: through a username
+            // saved alone, and through a password that Umbraco rejects, which is logged.
+            await site.EnrollTwoFactorAsync();
+            await TestSite.WriteSettingsAsync(root, new { BreakGlass = new { AdminPassword = "", AdminUserName = MovedEmail, AdminEmail = MovedEmail } });
+            await TestSite.WaitUntilAsync(async () => (await site.AdministratorAsync()).UserName == MovedEmail, "the username to be applied");
+            var moved = (await site.AdministratorAsync()).SecurityStamp;
             var errors = site.Log.Errors.Count;
-            await TestSite.WriteSettingsAsync(root, new { BreakGlass = new { AdminPassword = "short" } });
+            await TestSite.WriteSettingsAsync(root, new { BreakGlass = new { AdminPassword = RejectedPassword, AdminUserName = MovedEmail, AdminEmail = MovedEmail } });
             await TestSite.WaitUntilAsync(() => Task.FromResult(site.Log.Errors.Count > errors), "the rejected password to be logged");
-            await TestSite.WriteSettingsAsync(root, new { BreakGlass = new { AdminPassword = "" } });
-            await Task.Delay(1500, TestContext.Current.CancellationToken);
+            // Saves are applied one after another, so the saves before the rejected one have finished too.
             Assert.True(await site.HasPasswordAsync(ChangedPassword));
-            Assert.Equal(changed, (await site.AdministratorAsync()).SecurityStamp);
+            Assert.Equal(moved, (await site.AdministratorAsync()).SecurityStamp);
+            Assert.Equal(TestTwoFactorProvider.Name, await site.TwoFactorProvidersAsync());
 
             // The username and email apply on reload too, and the administrator signs in with the new name.
             await TestSite.WriteSettingsAsync(root, new
@@ -67,11 +77,14 @@ public sealed class SiteTests
             });
             await TestSite.WaitUntilAsync(async () => (await site.AdministratorAsync()) is { UserName: RenamedAdministrator, Email: RenamedAdministrator },
                 "the administrator to be renamed");
+            await TestSite.WaitUntilAsync(async () => await site.TwoFactorProvidersAsync() == "", "two-factor enrolment to be removed after the rename");
             Assert.Equal(HttpStatusCode.OK, await site.LoginAsync(RenamedAdministrator, ChangedPassword));
             Assert.True(await site.HasPasswordAsync(ChangedPassword));
 
-            foreach (var password in new[] { TestSite.InstalledPassword, FirstPassword, ChangedPassword, "short" })
-                Assert.DoesNotContain(site.Log.Messages, message => message.Contains(password, StringComparison.Ordinal));
+            // No password was logged by the package, by Umbraco or by anything else on the site.
+            Assert.Contains(site.Log.Entries, entry => entry.Category.StartsWith("Umbraco.", StringComparison.Ordinal));
+            foreach (var password in new[] { TestSite.InstalledPassword, FirstPassword, ChangedPassword, RejectedPassword })
+                Assert.DoesNotContain(site.Log.Messages, message => message.Contains(password.Trim(), StringComparison.Ordinal));
         }
         finally { TestSite.DeleteRoot(root); }
     }
@@ -158,6 +171,10 @@ public sealed class SiteTests
             await TestSite.WaitUntilAsync(() => Task.FromResult(!site.Services.GetRequiredService<IOptionsMonitor<BreakGlassSettings>>().CurrentValue.DebugSignIn),
                 "debug sign-in to default to off after removing the setting");
             await AssertNormalSignInAsync(site, HttpStatusCode.OK);
+
+            // No password was logged, whichever password was typed and whoever wrote the message.
+            foreach (var password in new[] { TestSite.InstalledPassword, AnyPassword })
+                Assert.DoesNotContain(site.Log.Messages, message => message.Contains(password, StringComparison.Ordinal));
         }
         finally { TestSite.DeleteRoot(root); }
     }

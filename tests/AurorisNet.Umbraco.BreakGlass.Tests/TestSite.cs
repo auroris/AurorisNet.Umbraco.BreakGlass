@@ -64,8 +64,9 @@ internal sealed class TestSite(WebApplication app, PasswordLog log) : IAsyncDisp
         });
         // Use the real discovery path; never call this package's composer directly here.
         builder.CreateUmbracoBuilder().AddBackOffice().AddWebsite().AddComposers().Build();
+        // Every logger comes from the factory registered last, so this one hears every category, Umbraco's included.
         var log = new PasswordLog();
-        builder.Services.AddSingleton<ILogger<ConfiguredAdminPassword>>(log);
+        builder.Services.AddSingleton<ILoggerFactory>(log);
         builder.Services.AddSingleton<TestTwoFactorProvider>();
         builder.Services.AddSingleton<ITwoFactorProvider>(services => services.GetRequiredService<TestTwoFactorProvider>());
         builder.Services.PostConfigure<BackOfficeIdentityOptions>(options =>
@@ -227,19 +228,41 @@ internal sealed class TestSite(WebApplication app, PasswordLog log) : IAsyncDisp
     }
 }
 
-/// <summary>Records what the administrator configurator logs, so a test can check that no password is written.</summary>
-internal sealed class PasswordLog : ILogger<ConfiguredAdminPassword>
+/// <summary>
+/// Records everything a site logs, whichever class writes it, so a test can check that no password is written and
+/// read what the package reported. It is the site's logger factory; a test without a site makes loggers from it.
+/// </summary>
+internal sealed class PasswordLog : ILoggerFactory
 {
-    public ConcurrentQueue<string> Messages { get; } = new();
-    public ConcurrentQueue<string> Errors { get; } = new();
-    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-    public bool IsEnabled(LogLevel logLevel) => true;
+    private static readonly string Configurator = typeof(ConfiguredAdminPassword).FullName!;
 
-    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+    public ConcurrentQueue<(string Category, LogLevel Level, string Message)> Entries { get; } = new();
+
+    /// <summary>Every message, with the text of its exception.</summary>
+    public IEnumerable<string> Messages => Entries.Select(entry => entry.Message);
+
+    /// <summary>The errors of the administrator configurator alone, so that an error elsewhere is not taken for one of its own.</summary>
+    public ConcurrentQueue<string> Errors { get; } = new();
+
+    /// <summary>How many messages of a level contain every one of the texts.</summary>
+    public int Count(LogLevel level, params string[] texts)
+        => Entries.Count(entry => entry.Level == level && texts.All(text => entry.Message.Contains(text, StringComparison.Ordinal)));
+
+    public ILogger CreateLogger(string categoryName) => new CategoryLog(this, categoryName);
+    public void AddProvider(ILoggerProvider provider) { }
+    public void Dispose() { }
+
+    private sealed class CategoryLog(PasswordLog log, string category) : ILogger
     {
-        var message = formatter(state, exception) + (exception is null ? "" : Environment.NewLine + exception);
-        Messages.Enqueue(message);
-        if (logLevel >= LogLevel.Error) Errors.Enqueue(message);
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            var message = formatter(state, exception) + (exception is null ? "" : Environment.NewLine + exception);
+            log.Entries.Enqueue((category, logLevel, message));
+            if (logLevel >= LogLevel.Error && category == Configurator) log.Errors.Enqueue(message);
+        }
     }
 }
 
