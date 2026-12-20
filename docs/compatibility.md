@@ -21,7 +21,7 @@ run on and leaves the release the package compiles against as it is.
 | Type | Purpose |
 |---|---|
 | `IUmbracoApi` | The Umbraco operations the package needs: `ApplyAdministratorAsync`, `PrepareDebugSignInAsync` and `NotifyLoginSuccess`, with the `MajorVersion` of the adapter. |
-| `UmbracoApi` | The implementation both major versions share. It finds the built-in administrator, sets its username, email address and password, unlocks it, clears its failed sign-in attempts and removes its two-factor enrolment. For a Debug sign-in it lifts a lockout and records the sign-in time. |
+| `UmbracoApi` | The implementation both major versions share. It finds the built-in administrator, sets its username, email address and password, enables and unlocks it, clears its failed sign-in attempts and removes its two-factor enrolment. For a Debug sign-in it lifts a lockout and records the sign-in time and an audit entry. |
 | `Umbraco17Api`, `Umbraco18Api` | The adapter for each major version. Both use the shared implementation, because Umbraco 17 and 18 have the same account APIs. |
 | `UmbracoCompatibility` | Registers `IUmbracoApi` with the adapter for the running site's major version, the handler that applies the administrator settings when Umbraco has started, and `BreakGlassRegistration`. `ImplementationType` throws `NotSupportedException` for any other major version. |
 | `BreakGlassRegistration` | Registers all four manager aliases against one scoped `DebugBackOfficeSignInManager` during composition. Umbraco then runs the collection builders, so SSO can decorate the final aliases and BreakGlass can wrap the last registered `IBackOfficeUserPasswordChecker` in `DebugPasswordChecker`. |
@@ -54,7 +54,7 @@ to the backoffice login endpoint. They check:
 
 - the configured password at startup and after `appsettings.json` is saved, used exactly as
   written;
-- recovery of a locked account with two-factor enrolment;
+- recovery of a locked account with two-factor enrolment, and of a disabled administrator;
 - a rejected password and an empty password, which both leave the account unchanged, and a
   password of only white space, which is ignored with one warning;
 - the configured username and email address, and that a site with an invalid email address

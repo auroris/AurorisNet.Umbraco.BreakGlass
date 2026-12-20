@@ -44,7 +44,7 @@ public sealed class BreakGlassSettings
 
     /// <summary>
     /// The built-in administrator's password. A valid value is applied at startup and on every configuration reload,
-    /// and also unlocks the account, clears its failed attempts and removes its two-factor enrolment, so nothing
+    /// and also enables and unlocks the account, clears its failed attempts and removes its two-factor enrolment, so nothing
     /// stands between this password and the account. Empty or missing leaves the account alone. The value is used
     /// exactly as written, including leading and trailing spaces. A value of only white space is not a password: it
     /// leaves the account alone like an empty one, and a warning in the log says that it was ignored.

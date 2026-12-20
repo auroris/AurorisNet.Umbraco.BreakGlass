@@ -20,7 +20,7 @@ Configured under the `BreakGlass` section (or environment variables such as `Bre
 
 | Setting | Default | Effect |
 |---|---|---|
-| `AdminPassword` | empty | Sets the admin password (through Umbraco's password rules), unlocks the account, clears failed attempts, and removes 2FA. |
+| `AdminPassword` | empty | Sets the admin password (through Umbraco's password rules), enables the account if it was disabled, unlocks it, clears failed attempts, and removes 2FA. |
 | `AdminUserName` | empty | Updates the admin username (must be an email if `UsernameIsEmail` is `true`). |
 | `AdminEmail` | empty | Updates the admin email address. |
 | `DebugSignIn` | `false` | When **both** this and `Umbraco:CMS:Hosting:Debug` are `true`, any non-empty password signs in as any enabled backoffice user, bypassing lockout and 2FA. Only for a request made on the server itself: a direct connection from `127.0.0.1` or `::1` without proxy headers. |
