@@ -223,12 +223,27 @@ internal sealed class TestSite(WebApplication app, PasswordLog log) : IAsyncDisp
     }
 
     /// <summary>Locks the administrator out for a day, as too many failed sign-ins would.</summary>
-    public async Task LockAsync()
+    public Task LockAsync() => SetLockoutAsync(Constants.Security.SuperUserKey, locked: true);
+
+    /// <summary>Locks a backoffice user out for a day, or ends its lockout.</summary>
+    public async Task SetLockoutAsync(Guid key, bool locked)
     {
         using var scope = Services.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<IBackOfficeUserManager>();
-        var administrator = (await users.FindByIdAsync(Constants.Security.SuperUserKey.ToString()))!;
-        Assert.True((await users.SetLockoutEndDateAsync(administrator, DateTimeOffset.UtcNow.AddDays(1))).Succeeded);
+        var user = (await users.FindByIdAsync(key.ToString()))!;
+        var end = locked ? DateTimeOffset.UtcNow.AddDays(1) : DateTimeOffset.UtcNow.AddMinutes(-1);
+        Assert.True((await users.SetLockoutEndDateAsync(user, end)).Succeeded);
+    }
+
+    /// <summary>
+    /// Umbraco's own password check for a backoffice user, which asks the site's password checker first. It runs
+    /// outside a request, so debug sign-in applies to it only while remote debug sign-in is allowed.
+    /// </summary>
+    public async Task<bool> CheckPasswordAsync(Guid key, string password)
+    {
+        using var scope = Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<IBackOfficeUserManager>();
+        return await users.CheckPasswordAsync((await users.FindByIdAsync(key.ToString()))!, password);
     }
 
     public async Task<string> TwoFactorProvidersAsync()

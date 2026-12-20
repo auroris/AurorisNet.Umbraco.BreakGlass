@@ -250,6 +250,19 @@ public sealed class SiteTests
             Assert.Equal(HttpStatusCode.OK, await site.LoginAsync(TestSite.Email, AnyPassword, forwardedFor));
             Assert.Equal(HttpStatusCode.OK, await site.LoginAsync(TestSite.Email, AnyPassword, forwardedHeader));
 
+            // Umbraco's own password check asks the package's checker. It vouches for an enabled account with any
+            // password, and never for a disabled or locked one, which only its real password passes.
+            Assert.True(await site.CheckPasswordAsync(editor, AnyPassword));
+            await site.SetApprovedAsync(editor, false);
+            Assert.False(await site.CheckPasswordAsync(editor, AnyPassword));
+            Assert.True(await site.CheckPasswordAsync(editor, EditorPassword));
+            await site.SetApprovedAsync(editor, true);
+            await site.SetLockoutAsync(editor, locked: true);
+            Assert.False(await site.CheckPasswordAsync(editor, AnyPassword));
+            Assert.True(await site.CheckPasswordAsync(editor, EditorPassword));
+            await site.SetLockoutAsync(editor, locked: false);
+            Assert.True(await site.CheckPasswordAsync(editor, AnyPassword));
+
             // Removing the setting restores normal authentication even while debug mode stays on.
             await TestSite.WriteSettingsAsync(root, Settings(debug: true, debugSignIn: null));
             await TestSite.WaitUntilAsync(() => Task.FromResult(!site.Services.GetRequiredService<IOptionsMonitor<BreakGlassSettings>>().CurrentValue.DebugSignIn),

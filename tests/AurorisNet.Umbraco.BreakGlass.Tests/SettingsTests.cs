@@ -59,7 +59,7 @@ public sealed class SettingsTests
         bool hostingDebug, bool debugSignIn, bool emptyPassword, bool accepted)
     {
         var gate = Gate(hostingDebug, new BreakGlassSettings { DebugSignIn = debugSignIn });
-        var user = BackOfficeIdentityUser.CreateNew(new GlobalSettings(), "admin", "admin@example.test", "en", "Administrator");
+        var user = EnabledUser();
         var password = emptyPassword ? "" : "Not the stored password";
 
         Assert.Equal(accepted ? BackOfficeUserPasswordCheckerResult.ValidCredentials : BackOfficeUserPasswordCheckerResult.FallbackToDefaultChecker,
@@ -69,6 +69,36 @@ public sealed class SettingsTests
         Assert.Equal(accepted ? BackOfficeUserPasswordCheckerResult.ValidCredentials : BackOfficeUserPasswordCheckerResult.InvalidCredentials,
             await new DebugPasswordChecker(gate, inner).CheckPasswordAsync(user, password));
         Assert.Equal(accepted ? 0 : 1, inner.Calls);
+    }
+
+    /// <summary>
+    /// Debug sign-in bypasses credentials, not account status. For a disabled or locked account the checker answers as
+    /// it would without debug sign-in, so nothing that asks the checker alone opens such an account.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task The_password_checker_does_not_vouch_for_a_disabled_or_locked_account(bool approved, bool locked)
+    {
+        var gate = Gate(hostingDebug: true, new BreakGlassSettings { DebugSignIn = true });
+        var user = EnabledUser();
+        const string password = "Not the stored password";
+
+        // Enabled, and with a lockout that has ended, the account is vouched for.
+        user.LockoutEnd = DateTime.UtcNow.AddMinutes(-1);
+        Assert.Equal(BackOfficeUserPasswordCheckerResult.ValidCredentials,
+            await new DebugPasswordChecker(gate, inner: null).CheckPasswordAsync(user, password));
+
+        user.IsApproved = approved;
+        if (locked) user.LockoutEnd = DateTime.UtcNow.AddDays(1);
+        Assert.Equal(BackOfficeUserPasswordCheckerResult.FallbackToDefaultChecker,
+            await new DebugPasswordChecker(gate, inner: null).CheckPasswordAsync(user, password));
+        // The site's own checker is asked instead, as it is without debug sign-in.
+        var inner = new FixedChecker(BackOfficeUserPasswordCheckerResult.InvalidCredentials);
+        Assert.Equal(BackOfficeUserPasswordCheckerResult.InvalidCredentials,
+            await new DebugPasswordChecker(gate, inner).CheckPasswordAsync(user, password));
+        Assert.Equal(1, inner.Calls);
     }
 
     /// <summary>Remote or reverse-proxied requests cannot use debug sign-in unless AllowRemoteDebugSignIn is explicitly true.</summary>
@@ -200,7 +230,7 @@ public sealed class SettingsTests
         var checker = Assert.IsType<DebugPasswordChecker>(provider.GetRequiredService<IBackOfficeUserPasswordChecker>());
         Assert.Same(keyed, provider.GetRequiredKeyedService<IBackOfficeUserPasswordChecker>("directory"));
 
-        var user = BackOfficeIdentityUser.CreateNew(new GlobalSettings(), "admin", "admin@example.test", "en", "Administrator");
+        var user = EnabledUser();
         Assert.Equal(BackOfficeUserPasswordCheckerResult.InvalidCredentials, await checker.CheckPasswordAsync(user, "Not the stored password"));
         Assert.Equal((0, 1, 0), (replaced.Calls, last.Calls, keyed.Calls));
     }
@@ -215,6 +245,14 @@ public sealed class SettingsTests
             new FixedMonitor<BreakGlassSettings>(settings),
             NullLogger<DebugSignIn>.Instance,
             new HttpContextAccessor { HttpContext = httpContext ?? LoopbackContext() });
+
+    /// <summary>An account as an administrator has enabled it. Umbraco creates a new account disabled.</summary>
+    private static BackOfficeIdentityUser EnabledUser()
+    {
+        var user = BackOfficeIdentityUser.CreateNew(new GlobalSettings(), "admin", "admin@example.test", "en", "Administrator");
+        user.IsApproved = true;
+        return user;
+    }
 
     private static DefaultHttpContext LoopbackContext()
     {

@@ -26,7 +26,7 @@ run on and leaves the release the package compiles against as it is.
 | `UmbracoCompatibility` | Registers `IUmbracoApi` with the adapter for the running site's major version, the handler that applies the administrator settings when Umbraco has started, and `BreakGlassRegistration`. `ImplementationType` throws `NotSupportedException` for any other major version. |
 | `BreakGlassRegistration` | Registers all four manager aliases against one scoped `DebugBackOfficeSignInManager` during composition. Umbraco then runs the collection builders, so SSO can decorate the final aliases and BreakGlass can wrap the last registered `IBackOfficeUserPasswordChecker` in `DebugPasswordChecker`. |
 | `DebugBackOfficeSignInManager` | Derives from Umbraco's `BackOfficeSignInManager`. While Debug sign-in applies, `PasswordSignInAsync` signs in an approved account with any nonempty password. Otherwise it calls Umbraco's implementation. |
-| `DebugPasswordChecker` | Accepts any nonempty password while Debug sign-in applies. Otherwise it asks the checker the site registered, or returns `FallbackToDefaultChecker`. |
+| `DebugPasswordChecker` | Accepts any nonempty password for an enabled account that is not locked out while Debug sign-in applies. Otherwise it asks the checker the site registered, or returns `FallbackToDefaultChecker`. |
 
 `ConfiguredAdminPassword`, in `src`, reads the settings at startup and on each configuration
 reload and calls `IUmbracoApi.ApplyAdministratorAsync` in a service scope. `DebugSignIn`, in
