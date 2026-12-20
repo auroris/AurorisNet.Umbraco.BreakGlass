@@ -55,11 +55,20 @@ to the backoffice login endpoint. They check:
 - the configured password at startup and after `appsettings.json` is saved, used exactly as
   written;
 - recovery of a locked account with two-factor enrolment;
-- a rejected password and an empty password, which both leave the account unchanged;
-- the configured username and email address;
+- a rejected password and an empty password, which both leave the account unchanged, and a
+  password of only white space, which is ignored with one warning;
+- the configured username and email address, and that a site with an invalid email address
+  does not start;
+- that the configured password never reaches another account;
 - that the log contains no password;
 - Debug sign-in: off by default and in debug mode alone, on with both settings, past a
-  lockout and two-factor enrolment, off again when either setting changes or is removed;
-- that an unknown username and an empty password are refused while Debug sign-in applies;
+  lockout and two-factor enrolment, off again when either setting changes, is removed or is
+  saved with a value that is not a boolean;
+- that Debug sign-in is refused for a request from another address or with a proxy header
+  unless `AllowRemoteDebugSignIn` is `true`, with one warning for each refused request;
+- that an unknown username, an empty password and a disabled account are refused while
+  Debug sign-in applies, and that the password checker does not vouch for a disabled or
+  locked account;
+- the warning and the audit entry each Debug sign-in leaves, the administrator's included;
 - the adapter for the running major version, and the error for an unsupported one;
 - the settings' defaults and validation.

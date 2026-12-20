@@ -28,8 +28,9 @@ public sealed class BreakGlassSettings
     /// <summary>
     /// Accepts any nonempty password for an existing backoffice account, bypassing lockout and two-factor checks, but
     /// only while <c>Umbraco:CMS:Hosting:Debug</c> is true. Defaults to false and must be explicitly enabled.
-    /// Anyone who can reach the login can then sign in as any enabled account, including an administrator,
-    /// without knowing its password or providing a two-factor code. Outside debug mode it has no effect.
+    /// Anyone who can reach the login from the server itself, or from anywhere while
+    /// <see cref="AllowRemoteDebugSignIn"/> is true, can then sign in as any enabled account, including an
+    /// administrator, without knowing its password or providing a two-factor code. Outside debug mode it has no effect.
     /// </summary>
     public bool DebugSignIn { get; set; } = false;
 

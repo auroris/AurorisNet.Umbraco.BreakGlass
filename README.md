@@ -23,9 +23,12 @@ Configured under the `BreakGlass` section (or environment variables such as `Bre
 | `AdminPassword` | empty | Sets the admin password (through Umbraco's password rules), unlocks the account, clears failed attempts, and removes 2FA. |
 | `AdminUserName` | empty | Updates the admin username (must be an email if `UsernameIsEmail` is `true`). |
 | `AdminEmail` | empty | Updates the admin email address. |
-| `DebugSignIn` | `false` | When **both** this and `Umbraco:CMS:Hosting:Debug` are `true`, any non-empty password signs in as any enabled backoffice user, bypassing lockout and 2FA. |
+| `DebugSignIn` | `false` | When **both** this and `Umbraco:CMS:Hosting:Debug` are `true`, any non-empty password signs in as any enabled backoffice user, bypassing lockout and 2FA. Only for a request made on the server itself: a direct connection from `127.0.0.1` or `::1` without proxy headers. |
+| `AllowRemoteDebugSignIn` | `false` | Lets `DebugSignIn` also accept requests from other machines and requests that come through a reverse proxy. Has no effect unless `DebugSignIn` applies. |
 
-> **Warning:** `DebugSignIn` bypasses password and 2FA checks for all enabled backoffice accounts, including administrators. Only turn it on when backoffice access is restricted to trusted operators, and turn it off immediately afterward.
+> **Warning:** `DebugSignIn` bypasses password and 2FA checks for all enabled backoffice accounts, including administrators. Only turn it on when backoffice access is restricted to trusted operators, and turn it off immediately afterward. With `AllowRemoteDebugSignIn` it is open to anyone who can reach the backoffice login.
+
+Behind a reverse proxy, or from another machine, `DebugSignIn` alone is refused and the usual password check applies. The log then holds a warning that names `BreakGlass:AllowRemoteDebugSignIn`.
 
 ### Recovering a locked-out admin
 

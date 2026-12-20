@@ -17,7 +17,8 @@ dotnet pack src/AurorisNet.Umbraco.BreakGlass.csproj -c Release -o artifacts/pac
 ## Runtime and validation details
 
 - `Admin*` settings apply only at `RuntimeLevel.Run`, in order: username/email, then password, then unlock + clear failed attempts + remove 2FA. If username/email or password fails validation, the error is logged and remaining steps stop.
-- Startup fails on invalid `DebugSignIn`, invalid `AdminEmail`, or non-email `AdminUserName` when `UsernameIsEmail` is `true`. On live reload, invalid values log an error and disable `DebugSignIn` without crashing the site.
+- Startup fails on a `DebugSignIn` or `AllowRemoteDebugSignIn` that is not a boolean, invalid `AdminEmail`, or non-email `AdminUserName` when `UsernameIsEmail` is `true`. On live reload, invalid values log an error and disable `DebugSignIn` without crashing the site.
+- `DebugSignIn` applies only to a direct request from `127.0.0.1` or `::1` without proxy headers, unless `AllowRemoteDebugSignIn` is `true`. A refused request logs one warning that names the setting, and normal sign-in runs for it.
 - The package replaces Umbraco's backoffice sign-in manager and wraps `IBackOfficeUserPasswordChecker`; outside `DebugSignIn`, normal sign-in runs unchanged.
 
 ## Add an Umbraco major version
