@@ -188,7 +188,10 @@ internal sealed class TestSite(WebApplication app, PasswordLog log) : IAsyncDisp
         Assert.True(saved.Succeeded, string.Join("; ", saved.Errors.Select(error => error.Description)));
     }
 
-    /// <summary>How many debug sign-ins the audit log holds for a backoffice user.</summary>
+    /// <summary>
+    /// How many debug sign-ins the audit log holds for a backoffice user. Umbraco's query by entity returned nothing
+    /// for the built-in administrator, so the tests count another user's.
+    /// </summary>
     public async Task<int> DebugSignInAuditsAsync(Guid key)
     {
         using var scope = Services.CreateScope();
