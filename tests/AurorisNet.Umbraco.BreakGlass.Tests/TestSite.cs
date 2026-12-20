@@ -145,11 +145,57 @@ internal sealed class TestSite(WebApplication app, PasswordLog log) : IAsyncDisp
     }
 
     /// <summary>The built-in administrator, read fresh from the database.</summary>
-    public async Task<BackOfficeIdentityUser> AdministratorAsync()
+    public Task<BackOfficeIdentityUser> AdministratorAsync() => UserAsync(Constants.Security.SuperUserKey);
+
+    /// <summary>A backoffice user, read fresh from the database.</summary>
+    public async Task<BackOfficeIdentityUser> UserAsync(Guid key)
     {
         using var scope = Services.CreateScope();
-        return (await scope.ServiceProvider.GetRequiredService<IBackOfficeUserManager>()
-            .FindByIdAsync(Constants.Security.SuperUserKey.ToString()))!;
+        return (await scope.ServiceProvider.GetRequiredService<IBackOfficeUserManager>().FindByIdAsync(key.ToString()))!;
+    }
+
+    /// <summary>
+    /// Creates an enabled backoffice user in the Editors group, with the email address as its username, and returns
+    /// its key.
+    /// </summary>
+    public async Task<Guid> CreateUserAsync(string email, string password)
+    {
+        using var scope = Services.CreateScope();
+        var created = await scope.ServiceProvider.GetRequiredService<IUserService>().CreateAsync(Constants.Security.SuperUserKey,
+            new Umbraco.Cms.Core.Models.UserCreateModel
+            {
+                UserName = email, Email = email, Name = "Break glass editor",
+                UserGroupKeys = new HashSet<Guid> { Constants.Security.EditorGroupKey },
+            }, approveUser: true);
+        Assert.True(created.Success, created.Status.ToString());
+        var key = created.Result.CreatedUser!.Key;
+        var users = scope.ServiceProvider.GetRequiredService<IBackOfficeUserManager>();
+        var user = (await users.FindByIdAsync(key.ToString()))!;
+        // Umbraco gives a created user a generated password, so set it the way a reset does.
+        var reset = await users.ChangePasswordWithResetAsync(user.Id, await users.GeneratePasswordResetTokenAsync(user), password);
+        Assert.True(reset.Succeeded, string.Join("; ", reset.Errors.Select(error => error.Description)));
+        return key;
+    }
+
+    /// <summary>Enables or disables a backoffice user.</summary>
+    public async Task SetApprovedAsync(Guid key, bool approved)
+    {
+        using var scope = Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<IBackOfficeUserManager>();
+        var user = (await users.FindByIdAsync(key.ToString()))!;
+        user.IsApproved = approved;
+        var saved = await users.UpdateAsync(user);
+        Assert.True(saved.Succeeded, string.Join("; ", saved.Errors.Select(error => error.Description)));
+    }
+
+    /// <summary>How many debug sign-ins the audit log holds for a backoffice user.</summary>
+    public async Task<int> DebugSignInAuditsAsync(Guid key)
+    {
+        using var scope = Services.CreateScope();
+        var user = (await scope.ServiceProvider.GetRequiredService<IUserService>().GetAsync(key))!;
+        var entries = await scope.ServiceProvider.GetRequiredService<IAuditService>().GetItemsByEntityAsync(user.Id, 0, 100);
+        return entries.Items.Count(entry => entry.AuditType == Umbraco.Cms.Core.Models.AuditType.Custom
+            && entry.EntityType == "User" && entry.Comment == "BreakGlass debug sign-in.");
     }
 
     /// <summary>Whether the administrator's stored hash matches, without the password checker debug sign-in changes.</summary>
@@ -167,6 +213,15 @@ internal sealed class TestSite(WebApplication app, PasswordLog log) : IAsyncDisp
         var users = scope.ServiceProvider.GetRequiredService<IBackOfficeUserManager>();
         var administrator = (await users.FindByIdAsync(Constants.Security.SuperUserKey.ToString()))!;
         return (await users.IsLockedOutAsync(administrator), administrator.AccessFailedCount);
+    }
+
+    /// <summary>Locks the administrator out for a day, as too many failed sign-ins would.</summary>
+    public async Task LockAsync()
+    {
+        using var scope = Services.CreateScope();
+        var users = scope.ServiceProvider.GetRequiredService<IBackOfficeUserManager>();
+        var administrator = (await users.FindByIdAsync(Constants.Security.SuperUserKey.ToString()))!;
+        Assert.True((await users.SetLockoutEndDateAsync(administrator, DateTimeOffset.UtcNow.AddDays(1))).Succeeded);
     }
 
     public async Task<string> TwoFactorProvidersAsync()

@@ -1,5 +1,6 @@
 using System.Net;
 using BreakGlass.Compatibility;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Configuration;
 using Umbraco.Cms.Core.Configuration.Models;
@@ -20,6 +21,9 @@ public sealed class SiteTests
     private const string RenamedAdministrator = "recovered@example.test";
     private const string MovedEmail = "moved@example.test";
     private const string AnyPassword = "Not the administrator's password";
+    private const string Editor = "editor@example.test";
+    private const string EditorPassword = "Editor-only-password93!";
+    private static readonly HttpStatusCode[] Refused = [HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden];
 
     /// <summary>The password applies at startup and on every save, recovering a locked account with two-factor enrolment.</summary>
     [Fact]
@@ -38,9 +42,14 @@ public sealed class SiteTests
             // Usernames are email addresses on a default site, so the username is left alone.
             Assert.Equal(TestSite.Email, (await site.AdministratorAsync()).UserName);
 
+            // A second account, to show at the end that the configured password is the administrator's alone.
+            var editor = await site.CreateUserAsync(Editor, EditorPassword);
+            var editorBefore = await site.UserAsync(editor);
+            Assert.NotNull(editorBefore.PasswordHash);
+
             // A locked account with two-factor enrolment is recovered by saving a new password.
             for (var attempt = 0; attempt < 6; attempt++)
-                Assert.Contains(await site.LoginAsync(TestSite.Email, AnyPassword), new[] { HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden });
+                Assert.Contains(await site.LoginAsync(TestSite.Email, AnyPassword), Refused);
             Assert.True((await site.LockoutAsync()).Locked);
             await site.EnrollTwoFactorAsync();
             Assert.Equal(TestTwoFactorProvider.Name, await site.TwoFactorProvidersAsync());
@@ -50,6 +59,25 @@ public sealed class SiteTests
             await TestSite.WaitUntilAsync(async () => await site.TwoFactorProvidersAsync() == "", "two-factor enrolment to be removed");
             // The password is used exactly as written, spaces included.
             Assert.False(await site.HasPasswordAsync(ChangedPassword.Trim()));
+            Assert.Equal(HttpStatusCode.OK, await site.LoginAsync(TestSite.Email, ChangedPassword));
+            var changed = await site.AdministratorAsync();
+
+            // The same password saved again recovers the account once more and rotates nothing, so an unrelated
+            // change to the file does not sign the administrator out. A save can be applied twice, so what is locked
+            // or disabled here may already be recovered before the next save: only the outcome is certain.
+            await site.LockAsync();
+            await site.EnrollTwoFactorAsync();
+            await TestSite.WriteSettingsAsync(root, new { BreakGlass = new { AdminPassword = ChangedPassword }, Unrelated = 1 });
+            await TestSite.WaitUntilAsync(async () => await site.LockoutAsync() == (false, 0), "the lockout to be lifted again");
+            await TestSite.WaitUntilAsync(async () => await site.TwoFactorProvidersAsync() == "", "two-factor enrolment to be removed again");
+            var reapplied = await site.AdministratorAsync();
+            Assert.Equal(changed.PasswordHash, reapplied.PasswordHash);
+            Assert.Equal(changed.SecurityStamp, reapplied.SecurityStamp);
+
+            // A disabled administrator is enabled again: nothing may stand between the configured password and the account.
+            await site.SetApprovedAsync(Umbraco.Cms.Core.Constants.Security.SuperUserKey, false);
+            await TestSite.WriteSettingsAsync(root, new { BreakGlass = new { AdminPassword = ChangedPassword }, Unrelated = 2 });
+            await TestSite.WaitUntilAsync(async () => (await site.AdministratorAsync()).IsApproved, "the administrator to be enabled again");
             Assert.Equal(HttpStatusCode.OK, await site.LoginAsync(TestSite.Email, ChangedPassword));
 
             // Without a password nothing is recovered. An email address saved with an empty password is applied alone.
@@ -81,9 +109,19 @@ public sealed class SiteTests
             Assert.Equal(HttpStatusCode.OK, await site.LoginAsync(RenamedAdministrator, ChangedPassword));
             Assert.True(await site.HasPasswordAsync(ChangedPassword));
 
+            // None of this reached the second account: it is as it was, and opens with its own password only.
+            var editorAfter = await site.UserAsync(editor);
+            Assert.Equal(editorBefore.PasswordHash, editorAfter.PasswordHash);
+            Assert.Equal(editorBefore.SecurityStamp, editorAfter.SecurityStamp);
+            Assert.Equal(Editor, editorAfter.UserName);
+            Assert.Equal(Editor, editorAfter.Email);
+            foreach (var password in new[] { FirstPassword, ChangedPassword })
+                Assert.Equal(HttpStatusCode.Unauthorized, await site.LoginAsync(Editor, password));
+            Assert.Equal(HttpStatusCode.OK, await site.LoginAsync(Editor, EditorPassword));
+
             // No password was logged by the package, by Umbraco or by anything else on the site.
             Assert.Contains(site.Log.Entries, entry => entry.Category.StartsWith("Umbraco.", StringComparison.Ordinal));
-            foreach (var password in new[] { TestSite.InstalledPassword, FirstPassword, ChangedPassword, RejectedPassword })
+            foreach (var password in new[] { TestSite.InstalledPassword, FirstPassword, ChangedPassword, RejectedPassword, EditorPassword })
                 Assert.DoesNotContain(site.Log.Messages, message => message.Contains(password.Trim(), StringComparison.Ordinal));
         }
         finally { TestSite.DeleteRoot(root); }
@@ -104,21 +142,30 @@ public sealed class SiteTests
                 var api = scope.ServiceProvider.GetRequiredService<IUmbracoApi>();
                 Assert.Equal(major, api.MajorVersion);
                 Assert.Equal(major == 17 ? typeof(Umbraco17Api) : typeof(Umbraco18Api), api.GetType());
-                Assert.IsType<DebugBackOfficeSignInManager>(scope.ServiceProvider.GetRequiredService<Umbraco.Cms.Web.Common.Security.IBackOfficeSignInManager>());
-                Assert.IsType<DebugBackOfficeSignInManager>(scope.ServiceProvider.GetRequiredService<ICoreBackOfficeSignInManager>());
+                // Every name Umbraco or a site asks a sign-in manager by gives the one debug sign-in manager of the request.
+                var manager = scope.ServiceProvider.GetRequiredService<DebugBackOfficeSignInManager>();
+                Assert.Same(manager, scope.ServiceProvider.GetRequiredService<Umbraco.Cms.Web.Common.Security.IBackOfficeSignInManager>());
+                Assert.Same(manager, scope.ServiceProvider.GetRequiredService<ICoreBackOfficeSignInManager>());
+                Assert.Same(manager, scope.ServiceProvider.GetRequiredService<SignInManager<BackOfficeIdentityUser>>());
+                Assert.Same(manager, scope.ServiceProvider.GetRequiredService<Umbraco.Cms.Api.Management.Security.BackOfficeSignInManager>());
                 Assert.IsType<DebugPasswordChecker>(scope.ServiceProvider.GetRequiredService<IBackOfficeUserPasswordChecker>());
             }
+
+            var administrator = Umbraco.Cms.Core.Constants.Security.SuperUserKey;
+            var editor = await site.CreateUserAsync(Editor, EditorPassword);
 
             // Debug mode alone does not enable the bypass: the setting must be explicitly true.
             Assert.False(site.Services.GetRequiredService<IOptionsMonitor<BreakGlassSettings>>().CurrentValue.DebugSignIn);
             await AssertNormalSignInAsync(site, HttpStatusCode.OK);
+            Assert.Equal(0, await site.DebugSignInAuditsAsync(administrator));
             await TestSite.WriteSettingsAsync(root, Settings(debug: true, debugSignIn: true));
             await TestSite.WaitUntilAsync(() => Task.FromResult(site.Services.GetRequiredService<IOptionsMonitor<BreakGlassSettings>>().CurrentValue.DebugSignIn),
                 "debug sign-in to be explicitly enabled");
 
             // Once enabled, any nonempty password works for an existing account, past lockout and two-factor.
             await site.EnrollTwoFactorAsync();
-            await LockAsync(site);
+            await site.LockAsync();
+            Assert.True((await site.LockoutAsync()).Locked);
             var before = await site.AdministratorAsync();
             Assert.Equal(HttpStatusCode.OK, await site.LoginAsync(TestSite.Email, AnyPassword));
             var after = await site.AdministratorAsync();
@@ -129,6 +176,27 @@ public sealed class SiteTests
             Assert.Equal(TestTwoFactorProvider.Name, await site.TwoFactorProvidersAsync());
             Assert.NotEqual(HttpStatusCode.OK, await site.LoginAsync(TestSite.Email, ""));
             Assert.NotEqual(HttpStatusCode.OK, await site.LoginAsync("nobody@example.test", AnyPassword));
+            // The sign-in leaves its trace: one audit entry for the account, and a warning in the log.
+            Assert.Equal(1, await site.DebugSignInAuditsAsync(administrator));
+            Assert.Equal(1, site.Log.Count(LogLevel.Warning, "Debug sign-in for backoffice user", BreakGlassSettings.DebugSignInKey));
+
+            // Any other enabled account opens the same way.
+            Assert.Equal(HttpStatusCode.OK, await site.LoginAsync(Editor, AnyPassword));
+            Assert.Equal(1, await site.DebugSignInAuditsAsync(editor));
+
+            // A disabled account stays closed whatever the password, the administrator's included, and opens again
+            // once it is enabled.
+            foreach (var (key, username, password) in new[] { (editor, Editor, EditorPassword), (administrator, TestSite.Email, TestSite.InstalledPassword) })
+            {
+                var audits = await site.DebugSignInAuditsAsync(key);
+                await site.SetApprovedAsync(key, false);
+                Assert.False((await site.UserAsync(key)).IsApproved);
+                Assert.Contains(await site.LoginAsync(username, AnyPassword), Refused);
+                Assert.Contains(await site.LoginAsync(username, password), Refused);
+                Assert.Equal(audits, await site.DebugSignInAuditsAsync(key));
+                await site.SetApprovedAsync(key, true);
+                Assert.Equal(HttpStatusCode.OK, await site.LoginAsync(username, AnyPassword));
+            }
 
             // The switch turns it off, and the real password works as usual.
             await TestSite.WriteSettingsAsync(root, Settings(debug: true, debugSignIn: false));
@@ -138,6 +206,8 @@ public sealed class SiteTests
             await AssertNormalSignInAsync(site, HttpStatusCode.PaymentRequired);
             await site.DisableTwoFactorAsync();
             await AssertNormalSignInAsync(site, HttpStatusCode.OK);
+            Assert.Equal(HttpStatusCode.Unauthorized, await site.LoginAsync(Editor, AnyPassword));
+            Assert.Equal(HttpStatusCode.OK, await site.LoginAsync(Editor, EditorPassword));
 
             // Outside debug mode the switch has no effect.
             await TestSite.WriteSettingsAsync(root, Settings(debug: false, debugSignIn: true));
@@ -152,13 +222,29 @@ public sealed class SiteTests
                 "debug mode to be switched on");
             Assert.Equal(HttpStatusCode.OK, await site.LoginAsync(TestSite.Email, AnyPassword));
 
+            // A switch saved with a value that is not a boolean closes debug sign-in and says so in the log, while the
+            // site keeps running and the real password still signs in. Correcting the file opens it again.
+            await TestSite.WriteSettingsAsync(root, new
+            {
+                Umbraco = new { CMS = new { Hosting = new { Debug = true } } }, BreakGlass = new { DebugSignIn = "maybe" },
+            });
+            await TestSite.WaitUntilAsync(() => Task.FromResult(DebugSignInSwitch(site) is null), "the invalid switch to be read");
+            await AssertNormalSignInAsync(site, HttpStatusCode.OK);
+            Assert.True(site.Log.Count(LogLevel.Error, "Debug sign-in is off because the BreakGlass settings are invalid") > 0);
+            await TestSite.WriteSettingsAsync(root, Settings(debug: true, debugSignIn: true));
+            await TestSite.WaitUntilAsync(() => Task.FromResult(DebugSignInSwitch(site) == true), "the corrected switch to be read");
+            Assert.Equal(HttpStatusCode.OK, await site.LoginAsync(TestSite.Email, AnyPassword));
+
             // Reverse-proxied requests carrying X-Forwarded-For or Forwarded headers are refused by default,
             // even though the underlying TCP socket to Kestrel is 127.0.0.1, unless AllowRemoteDebugSignIn is true.
             var forwardedFor = new Dictionary<string, string> { ["X-Forwarded-For"] = "203.0.113.10" };
             var forwardedHeader = new Dictionary<string, string> { ["Forwarded"] = "for=203.0.113.10;proto=https" };
+            var refusals = site.Log.Count(LogLevel.Warning, "Debug sign-in refused", BreakGlassSettings.AllowRemoteDebugSignInKey);
             Assert.Equal(HttpStatusCode.Unauthorized, await site.LoginAsync(TestSite.Email, AnyPassword, forwardedFor));
             Assert.Equal(HttpStatusCode.Unauthorized, await site.LoginAsync(TestSite.Email, AnyPassword, forwardedHeader));
             Assert.Equal(HttpStatusCode.OK, await site.LoginAsync(TestSite.Email, TestSite.InstalledPassword, forwardedFor));
+            // Each refusal is logged with the setting that would allow it, so the operator can see why the door stayed shut.
+            Assert.True(site.Log.Count(LogLevel.Warning, "Debug sign-in refused", BreakGlassSettings.AllowRemoteDebugSignInKey) > refusals);
 
             await TestSite.WriteSettingsAsync(root, Settings(debug: true, debugSignIn: true, allowRemoteDebugSignIn: true));
             await TestSite.WaitUntilAsync(() => Task.FromResult(site.Services.GetRequiredService<IOptionsMonitor<BreakGlassSettings>>().CurrentValue.AllowRemoteDebugSignIn),
@@ -173,7 +259,7 @@ public sealed class SiteTests
             await AssertNormalSignInAsync(site, HttpStatusCode.OK);
 
             // No password was logged, whichever password was typed and whoever wrote the message.
-            foreach (var password in new[] { TestSite.InstalledPassword, AnyPassword })
+            foreach (var password in new[] { TestSite.InstalledPassword, AnyPassword, EditorPassword })
                 Assert.DoesNotContain(site.Log.Messages, message => message.Contains(password, StringComparison.Ordinal));
         }
         finally { TestSite.DeleteRoot(root); }
@@ -185,6 +271,13 @@ public sealed class SiteTests
         ({ } enabled, null) => new { Umbraco = new { CMS = new { Hosting = new { Debug = debug } } }, BreakGlass = new { DebugSignIn = enabled } },
         _ => new { Umbraco = new { CMS = new { Hosting = new { Debug = debug } } } },
     };
+
+    /// <summary>The switch as the site reads it now, or null while the saved settings cannot be read.</summary>
+    private static bool? DebugSignInSwitch(TestSite site)
+    {
+        try { return site.Services.GetRequiredService<IOptionsMonitor<BreakGlassSettings>>().CurrentValue.DebugSignIn; }
+        catch (InvalidOperationException) { return null; }
+    }
 
     /// <summary>Only the real password signs in, with the status a site without the package would return.</summary>
     private static async Task AssertNormalSignInAsync(TestSite site, HttpStatusCode realPassword)
@@ -204,14 +297,5 @@ public sealed class SiteTests
             var users = scope.ServiceProvider.GetRequiredService<IBackOfficeUserManager>();
             Assert.True((await users.ResetAccessFailedCountAsync((await users.FindByIdAsync(Umbraco.Cms.Core.Constants.Security.SuperUserKey.ToString()))!)).Succeeded);
         }
-    }
-
-    private static async Task LockAsync(TestSite site)
-    {
-        using var scope = site.Services.CreateScope();
-        var users = scope.ServiceProvider.GetRequiredService<IBackOfficeUserManager>();
-        var administrator = (await users.FindByIdAsync(Umbraco.Cms.Core.Constants.Security.SuperUserKey.ToString()))!;
-        Assert.True((await users.SetLockoutEndDateAsync(administrator, DateTimeOffset.UtcNow.AddDays(1))).Succeeded);
-        Assert.True((await site.LockoutAsync()).Locked);
     }
 }
