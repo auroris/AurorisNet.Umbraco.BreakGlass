@@ -6,9 +6,11 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Umbraco.Cms.Core;
 using Umbraco.Cms.Core.Security;
 using Umbraco.Cms.Core.Services;
+using Umbraco.Cms.Core.Sync;
 using Umbraco.Extensions;
 
 namespace BreakGlass.Tests;
@@ -58,7 +60,6 @@ internal sealed class TestSite(WebApplication app, PasswordLog log) : IAsyncDisp
             // Keep background jobs from writing to SQLite while the tests do.
             ["Umbraco:CMS:DistributedJobs:Delay"] = "01:00:00",
             ["Umbraco:CMS:Global:DatabaseServerMessenger:TimeBetweenSyncOperations"] = "01:00:00",
-            ["Umbraco:CMS:Global:DatabaseServerRegistrar:WaitTimeBetweenCalls"] = "01:00:00",
             ["Umbraco:CMS:TypeFinder:AdditionalAssemblyExclusionEntries:0"] = "xunit.",
             ["Umbraco:CMS:Unattended:InstallUnattended"] = "true",
             ["Umbraco:CMS:Unattended:UpgradeUnattended"] = "true",
@@ -68,6 +69,9 @@ internal sealed class TestSite(WebApplication app, PasswordLog log) : IAsyncDisp
         });
         // Use the real discovery path; never call this package's composer directly here.
         builder.CreateUmbracoBuilder().AddBackOffice().AddWebsite().AddComposers().Build();
+        // A single server writes no server registration. Umbraco otherwise writes one 15 seconds after the start, whatever the
+        // settings say, and on SQLite a write between a test's read and its next write stops that test for ten minutes.
+        builder.Services.Replace(ServiceDescriptor.Singleton<IServerRoleAccessor, SingleServerRoleAccessor>());
         // Every logger comes from the factory registered last, so this one hears every category, Umbraco's included.
         var log = new PasswordLog();
         builder.Services.AddSingleton<ILoggerFactory>(log);
