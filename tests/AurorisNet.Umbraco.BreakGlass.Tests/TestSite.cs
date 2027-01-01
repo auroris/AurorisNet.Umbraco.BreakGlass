@@ -11,6 +11,7 @@ using Umbraco.Cms.Core;
 using Umbraco.Cms.Core.Security;
 using Umbraco.Cms.Core.Services;
 using Umbraco.Cms.Core.Sync;
+using Umbraco.Cms.Infrastructure.Examine;
 using Umbraco.Extensions;
 
 namespace BreakGlass.Tests;
@@ -72,6 +73,10 @@ internal sealed class TestSite(WebApplication app, PasswordLog log) : IAsyncDisp
         // A single server writes no server registration. Umbraco otherwise writes one 15 seconds after the start, whatever the
         // settings say, and on SQLite a write between a test's read and its next write stops that test for ten minutes.
         builder.Services.Replace(ServiceDescriptor.Singleton<IServerRoleAccessor, SingleServerRoleAccessor>());
+        // In Umbraco 17.0 to 17.2 the first request starts a rebuild of the search indexes, which no test uses, and the rebuild writes
+        // its progress to the database for a minute, with the same effect. Current releases do not have this handler.
+        if (builder.Services.SingleOrDefault(descriptor => descriptor.ImplementationType == typeof(RebuildOnStartupHandler)) is { } rebuild)
+            builder.Services.Remove(rebuild);
         // Every logger comes from the factory registered last, so this one hears every category, Umbraco's included.
         var log = new PasswordLog();
         builder.Services.AddSingleton<ILoggerFactory>(log);
