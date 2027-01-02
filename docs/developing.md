@@ -7,7 +7,7 @@ dotnet build -c Release
 dotnet test --project tests/AurorisNet.Umbraco.BreakGlass.Tests -c Release
 dotnet test --project tests/AurorisNet.Umbraco.BreakGlass.Tests -c Release -p:UmbracoVersion=17.0.0
 
-# Add an Umbraco release manually (requires sibling ../AurorisNet.Build)
+# Add a new Umbraco release by hand, then test it before you commit (requires sibling ../AurorisNet.Build)
 pwsh ../AurorisNet.Build/scripts/Add-UmbracoRelease.ps1 -Releases 18.3.2
 
 # Local package (0.0.0-local)
