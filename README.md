@@ -1,3 +1,5 @@
+**This repo is archived, please see [AurorisNet.Umbraco.Utils](https://github.com/auroris/AurorisNet.Umbraco.Utils).**
+
 # Break Glass
 
 Emergency backoffice recovery for Umbraco 17 and 18. Reset and unlock the built-in administrator from configuration, or enable a debug-only sign-in bypass.
